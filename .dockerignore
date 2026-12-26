@@ -8,3 +8,10 @@ models
 **/*.basalt
 **/*.tar.gz
 **/*.zip
+
+.git
+.env
+.env.*
+**/*.gguf
+**/*.safetensors
+basalt_config.json

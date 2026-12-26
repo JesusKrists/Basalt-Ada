@@ -81,6 +81,23 @@ tier. A pack is read where it lies, so the packs go on `/models` and the config 
 `basalt serve --config /data/basalt_config.json --host 0.0.0.0` and arguments after the image name follow it (`--api-key KEY`).
 The served port is `server.port` (8080) and the mapped host port has to match it; `--gpu` names the cards the container sees.
 
+For a smaller build, pass `--build-arg BASALT_MODELS=qwen4exp` to build just the Qwen4-Exp family.
+`--build-arg BUILD_JOBS=6` limits compiler parallelism. The default uses the available processors.
+The default CUDA architecture is 89. To fix the base images, set both `CUDA_DEVEL_IMAGE` and
+`CUDA_RUNTIME_IMAGE` with `--build-arg` to matching CUDA Ubuntu 24.04 image references including their
+`@sha256` digests. This fixes the bases only. Ubuntu packages still come from the configured repositories.
+
+Test the built image without weights, GPU devices, host mounts or published ports. This checks access to
+the runtime files as the image user, starts the Python server with its mock engine, sends a loopback chat
+request and checks graceful shutdown. It does not exercise CUDA inference.
+
+```sh
+docker run --rm --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges \
+    --pids-limit=64 --memory=1g --memory-swap=1g --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m \
+    --tmpfs /data:rw,noexec,nosuid,nodev,size=16m,uid=1000,gid=1000 --env NVIDIA_VISIBLE_DEVICES=void \
+    --entrypoint /opt/basalt/.venv/bin/python basalt -I -B tools/check_container.py
+```
+
 The server runs as `basalt` (uid and gid 1000), which owns `/data` and nothing else, and writes only to `/data` and `/tmp`, so the
 image runs with a read-only root. `/data` has to be writable by uid 1000 in the container, a folder Docker created or an older
 image wrote included: `sudo chown -R 1000:1000 appdata/basalt` once. A daemon with `userns-remap` runs uid 1000 as the remap

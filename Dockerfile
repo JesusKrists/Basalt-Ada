@@ -6,9 +6,9 @@
 # Build from the repository root:
 #   docker build -t basalt .
 #
-# The host needs an NVIDIA Blackwell GPU (compute capability 12.0) and a driver
+# The host needs an NVIDIA Ada GPU (compute capability 8.9) and a driver
 # of the R580 branch or newer. The GPU reaches the container through the NVIDIA
-# container runtime. Building needs no GPU: the engine is compiled for sm_120
+# container runtime. Building needs no GPU: the engine is compiled for sm_89
 # with no device present, and nothing runs CUDA during the build.
 #
 # The tree inside the image is a release archive's, with the venv already
@@ -32,9 +32,11 @@
 #   /models  the .basalt model files, read-only
 
 ARG CUDA_TAG=13.4.3
+ARG CUDA_DEVEL_IMAGE=nvcr.io/nvidia/cuda:${CUDA_TAG}-devel-ubuntu24.04
+ARG CUDA_RUNTIME_IMAGE=nvcr.io/nvidia/cuda:${CUDA_TAG}-runtime-ubuntu24.04
 
 # ------------------------------------------------------------------ build stage
-FROM nvcr.io/nvidia/cuda:${CUDA_TAG}-devel-ubuntu24.04 AS builder
+FROM ${CUDA_DEVEL_IMAGE} AS builder
 
 ARG CUDA_ARCH=89
 # Models built into the image (cmake -DBASALT_MODELS): "all" builds every model; a semicolon list of
@@ -47,16 +49,18 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /opt/basalt
-COPY . /opt/basalt/
+# Preserve executable scripts and let the runtime user read a checkout made with umask 077.
+COPY --chmod=u=rwX,go=rX . /opt/basalt/
+ARG BUILD_JOBS
 
 # The build makes .venv with uv (cmake/python_env.cmake) on the image's /usr/bin/python3, which the final stage has at the
 # same path: never on a Python uv would download into the builder's home, which the final stage does not copy.
 RUN cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=${CUDA_ARCH} -DBASALT_MODELS="${BASALT_MODELS}" \
     && UV_PYTHON=/usr/bin/python3 UV_PYTHON_PREFERENCE=only-system UV_PYTHON_DOWNLOADS=never \
-       cmake --build build -j"$(nproc)"
+       cmake --build build -j"${BUILD_JOBS:-$(nproc)}"
 
 # ----------------------------------------------------------------- final stage
-FROM nvcr.io/nvidia/cuda:${CUDA_TAG}-runtime-ubuntu24.04
+FROM ${CUDA_RUNTIME_IMAGE}
 
 # The base already carries cuBLAS, the one CUDA library the engine loads (the
 # CUDA runtime is linked into it). python3 is what the venv's python points at;
