@@ -98,6 +98,13 @@ docker run --rm --network=none --read-only --cap-drop=ALL --security-opt=no-new-
     --entrypoint /opt/basalt/.venv/bin/python basalt -I -B tools/check_container.py
 ```
 
+The limits above are for the mock test only. For real weights, allow room for the loader's threads.
+When `io_uring` is unavailable, the [POSIX reader](../src/platform/direct_file_posix.cpp) can start 256
+threads per file by default. If you see `DirectFile: cannot start issuing threads`, check the container's
+`pids.events` and `pids.peak` on cgroup v2. Size the PID limit for the loader, server and compute threads
+while keeping the default seccomp profile. A successful `/v1/models` response can precede weight loading.
+Confirm a real completion before recording inference readiness.
+
 The server runs as `basalt` (uid and gid 1000), which owns `/data` and nothing else, and writes only to `/data` and `/tmp`, so the
 image runs with a read-only root. `/data` has to be writable by uid 1000 in the container, a folder Docker created or an older
 image wrote included: `sudo chown -R 1000:1000 appdata/basalt` once. A daemon with `userns-remap` runs uid 1000 as the remap
