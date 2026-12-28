@@ -229,7 +229,7 @@ private:
 }  // namespace
 
 uint64_t tensor_dev_bytes(const std::string& name, const TensorRef& t) {
-    if (name == "output.weight" && t.shape.size() == 2) return t.shape[0] * t.shape[1] / 32 * 34;   // a broken pack: the tensor loop says so
+    if (name == "output.weight") return output_head_bytes(t);
     if (name.size() > kRouterSuffix.size() && name.compare(name.size() - kRouterSuffix.size(), kRouterSuffix.size(), kRouterSuffix) == 0 &&
         t.type == kTypeF32)
         return t.bytes / 2;
@@ -442,13 +442,10 @@ model::Result Hy4Model::plan(const model::LoadRequest& req, core::LoadPlan& read
         d.type = t.type;
         d.bytes = t.bytes;
         d.shape = t.shape;
-        // the output head: the pack's BF16 rows rounded to Q8_0 as they load, read by the target and the drafts alike
-        const bool head_q8 = name == "output.weight";
+        const bool head_q8 = name == "output.weight" && t.type == kTypeBF16;
         if (head_q8) {
-            if (t.type != kTypeBF16 || t.shape.size() != 2 || t.shape[0] % 32 != 0)
-                return {model::Status::Error, "hy4flash: output.weight is not BF16 rows of whole Q8_0 blocks"};
-            d.type = kTypeQ8_0;
-            d.bytes = t.shape[0] * t.shape[1] / 32 * 34;
+            d.type = output_head_type(t);
+            d.bytes = output_head_bytes(t);
         }
         // The router's weights are BF16 in the checkpoint and F32 in the pack (low 16 bits are zero): load as BF16
         // (exact bit-for-bit logits, 123 MiB VRAM saved -> ~32 more expert slots on GPU 0, half router traffic).
@@ -489,6 +486,7 @@ model::Result Hy4Model::plan(const model::LoadRequest& req, core::LoadPlan& read
     if (dfly_) {
         const DevTensor* out_w = tensor("output.weight");
         if (!out_w || !out_w->ptr) return {model::Status::Error, "hy4flash: pack has no output.weight tensor"};
+        if (out_w->type != kTypeQ8_0) return {model::Status::Error, "hy4flash: DFly requires a Q8_0 output head"};
         dfly_->head_q8 = out_w->ptr;   // the drafts read the target's own Q8_0 head
     }
     // [vision] the image encoder staged before the context and the tier are sized: it holds no VRAM afterwards

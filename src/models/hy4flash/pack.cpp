@@ -122,6 +122,11 @@ bool open_pack(const std::string& path, Pack& p, std::string& err) {
             err = path + ": tensor " + name + " has no offset";
             return false;
         }
+        if (name == "output.weight" &&
+            (!valid_output_head(g, r) || off->u64() > sec->bytes || r.bytes > sec->bytes - off->u64())) {
+            err = path + ": invalid BF16 or IQ3_S output.weight";
+            return false;
+        }
         r.offset = sec->offset + off->u64();
         p.tensors.emplace(name, std::move(r));
     }

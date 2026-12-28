@@ -3,6 +3,7 @@
 // drafts a window holds, the stream equals plain decoding's, greedy or drawn, against a fake target.
 #include "models/hy4flash/dfly.hpp"
 #include "models/hy4flash/engram.hpp"
+#include "models/hy4flash/pack.hpp"
 
 #include "basalt/model/flags.hpp"
 #include "basalt/program/options.hpp"
@@ -412,6 +413,24 @@ void test_engram_bounds() {
 }  // namespace
 
 int main() {
+    {
+        Geometry g;
+        g.n_embd = 3072;
+        g.n_vocab = 120832;
+        TensorRef head{"output.weight", 21, {3072, 120832}, 0, 159498240};
+        CHECK(valid_output_head(g, head));
+        CHECK(output_head_type(head) == 21);
+        CHECK(output_head_bytes(head) == head.bytes);
+        --head.bytes;
+        CHECK(!valid_output_head(g, head));
+        head.type = 30;
+        head.bytes = 742391808;
+        CHECK(valid_output_head(g, head));
+        CHECK(output_head_type(head) == 8);
+        CHECK(output_head_bytes(head) == 394395648);
+        ++head.shape[1];
+        CHECK(!valid_output_head(g, head));
+    }
     test_pack_record();
     test_engram_bounds();
     test_source_row();

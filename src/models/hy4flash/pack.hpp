@@ -3,6 +3,7 @@
 #pragma once
 
 #include "basalt/core/model_file.hpp"
+#include "basalt/ggml/ggml.h"
 
 #include <cstdint>
 #include <map>
@@ -10,6 +11,8 @@
 #include <vector>
 
 namespace basalt::models::hy4flash {
+
+inline constexpr int kHeadBF16 = 30;  // outside the reduced ggml type table
 
 struct Geometry {
     int n_layers = 0, n_embd = 0, n_vocab = 0, n_ff = 0, n_dense = 0;
@@ -36,6 +39,22 @@ struct TensorRef {
     uint64_t offset = 0;           ///< absolute file offset
     uint64_t bytes = 0;
 };
+
+// The original BF16 head loads as Q8_0. A prequantized IQ3_S head stays native.
+inline bool valid_output_head(const Geometry& g, const TensorRef& t) {
+    if (t.shape.size() != 2 || t.shape[0] != (uint64_t) g.n_embd || t.shape[1] != (uint64_t) g.n_vocab) return false;
+    const uint64_t n = t.shape[0] * t.shape[1];
+    if (t.type == kHeadBF16) return g.n_embd % 32 == 0 && t.bytes == n * 2;
+    return t.type == GGML_TYPE_IQ3_S && g.n_embd % 256 == 0 && t.bytes == n / 256 * 110;
+}
+
+inline int output_head_type(const TensorRef& t) {
+    return t.type == kHeadBF16 ? GGML_TYPE_Q8_0 : t.type;
+}
+
+inline uint64_t output_head_bytes(const TensorRef& t) {
+    return t.type == kHeadBF16 ? t.bytes / 64 * 34 : t.bytes;
+}
 
 struct ExpertLayer {
     bool present = false;
