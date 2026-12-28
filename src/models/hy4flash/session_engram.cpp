@@ -27,7 +27,7 @@ bool Session::engram(int l, int64_t pos0, int R, const int32_t* tokens, std::str
 
 void Session::issue_engram_layer(size_t e) {
     const EngramInfo& en = m_.pack().engram;
-    const int n_cols = en.n_cols(), W = en.row_values;
+    const int n_cols = en.n_cols();
     Prefetch& p = pf_[e];
     p.valid.assign((size_t) pf_R_, 1.f);
     p.at.assign((size_t) pf_R_, -1);
@@ -42,7 +42,7 @@ void Session::issue_engram_layer(size_t e) {
         p.at[(size_t) t] = (int) i;
     }
     if (pf_own_.empty()) return;
-    p.raw.resize(pf_own_.size() * n_cols * W);
+    p.raw.resize(pf_own_.size() * n_cols * en.row_bytes);
     p.tk = m_.engram_reader().issue(ids.data(), ids.size(), p.raw.data());
     p.issued = true;
 }
@@ -50,7 +50,7 @@ void Session::issue_engram_layer(size_t e) {
 void Session::prefetch_next_chunk_engram() {
     const EngramInfo& en = m_.pack().engram;
     if (en.layers.empty() || next_chunk_R_ <= 0 || !next_chunk_toks_) return;
-    const int n_cols = en.n_cols(), W = en.row_values, R = next_chunk_R_;
+    const int n_cols = en.n_cols(), R = next_chunk_R_;
     const int64_t pos0 = next_chunk_pos0_;
     const int32_t* toks = next_chunk_toks_;
     Prefetch& p = next_pf_;
@@ -65,7 +65,7 @@ void Session::prefetch_next_chunk_engram() {
         engram_ids(en, 0, toks[t], p1, p2, pos, false, ids.data() + (size_t) t * n_cols, p.valid[(size_t) t]);
         p.at[(size_t) t] = t;
     }
-    p.raw.resize((size_t) R * n_cols * W);
+    p.raw.resize((size_t) R * n_cols * en.row_bytes);
     p.tk = m_.engram_reader().issue(ids.data(), ids.size(), p.raw.data());
     p.issued = true;
     next_pf_pos0_ = pos0;
@@ -128,7 +128,7 @@ void Session::drain_prefetch() {
 void Session::issue_early(int64_t pos, int32_t tok, int32_t p1, int32_t p2) {
     const EngramInfo& en = m_.pack().engram;
     if (en.layers.empty() || early_.size() >= (size_t) kMaxWindow) return;
-    const int n_cols = en.n_cols(), W = en.row_values, ne = (int) en.layers.size();
+    const int n_cols = en.n_cols(), ne = (int) en.layers.size();
     EarlyRow r;
     r.pos = pos;
     r.tok = tok;
@@ -136,7 +136,7 @@ void Session::issue_early(int64_t pos, int32_t tok, int32_t p1, int32_t p2) {
     r.p2 = p2;
     std::vector<uint32_t> ids((size_t) ne * n_cols);
     for (int e = 0; e < ne; ++e) engram_ids(en, e, tok, p1, p2, pos, false, ids.data() + (size_t) e * n_cols, r.valid);
-    r.raw.resize((size_t) ne * n_cols * W);
+    r.raw.resize((size_t) ne * n_cols * en.row_bytes);
     r.tk = m_.engram_reader().issue(ids.data(), ids.size(), r.raw.data());
     early_.push_back(std::move(r));
 }
@@ -186,7 +186,7 @@ bool Session::engram_step(int l, int64_t pos0, int R, const int32_t* tokens, std
         return m_.engram_reader().collect(ticket, err);
     };
     const int n_cols = en.n_cols(), W = en.row_values;
-    const size_t row_bytes = (size_t) n_cols * W;
+    const size_t row_bytes = (size_t) n_cols * en.row_bytes;
     // Each step writes its own slice of h_eraw_ / h_evalid_, so only the first step of an Engram layer waits on the
     // previous Engram layer's upload (which ran several layers earlier and has already landed).
     if (off == 0 && eng_ev_) core::window_sync::host_sync(eng_ev_);
@@ -230,7 +230,7 @@ bool Session::engram_step(int l, int64_t pos0, int R, const int32_t* tokens, std
         if (!collect(tk)) return false;
         raw = own_raw.data();
     }
-    // Pack the raw E4M3 rows into pinned staging (1/4 the bytes of fp32) and run E4M3 dequant + RMSNorm on the GPU.
+    // Stage the stored rows and normalize them on the GPU.
     const double norm_start = time_prompt ? now_ms() : 0;
     if (!pf) {
         std::memcpy(h_dst, raw, (size_t) R * row_bytes);
@@ -251,7 +251,7 @@ bool Session::engram_step(int l, int64_t pos0, int R, const int32_t* tokens, std
     put_f32(evalid_, h_val, d_val, R);
     if (!eng_ev_) cudaEventCreateWithFlags(&eng_ev_, cudaEventDisableTiming);
     cudaEventRecord(eng_ev_, stream_);
-    engram_norm_e4m3(eraw_, F(l, "engram_lookup_norm.weight"), evalid_, R, n_cols, W, erows_, stream_);
+    engram_norm(eraw_, en.row_bytes == 2u * W, F(l, "engram_lookup_norm.weight"), evalid_, R, n_cols, W, erows_, stream_);
     if (off == 0) q8_sc_reset();
     gemm(T(l, "engram_kv.weight"), erows_, ekv_, n_cols * W, 5 * g_.n_embd, R);
     EngramArgs a;

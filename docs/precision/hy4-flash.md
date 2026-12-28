@@ -1,6 +1,8 @@
 # Hy4-flash precision
 
 Where Hy4-flash rounds and how its output compares. Guide: [Hy4-flash](../models/hy4-flash.md).
+
+A separate BF16 Engram table uses 192 bytes per 96-value row. The reader stages the stored bytes and the GPU expands each value to FP32 before the same sequential RMS normalization used for E4M3. The row test compares both encodings on shared values and checks BF16 against double accumulation with masked and isolated rows. This component test does not qualify mixed-precision Hy4.1 inference.
 Method: the [quality suite](quality-suite.md) (preferred). The KLD, PPL and top-1 figures on this page were measured with [wikitext KLD](quality.md#wikitext-kld).
 
 ## Summary

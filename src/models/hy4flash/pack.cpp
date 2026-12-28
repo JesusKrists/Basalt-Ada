@@ -164,9 +164,10 @@ bool open_pack(const std::string& path, Pack& p, std::string& err) {
         const Json* sj = ej->get("section");
         const core::ModelFile::Section* sec = p.file.find(sj && sj->is_string() ? sj->s : "engram");
         const Json *rj = ej->get("rows"), *rbj = ej->get("row_bytes"), *rvj = ej->get("row_values");
-        if (!sec || num_or(ej->get("type_id"), 0) != 43 || !rj || !rj->is_number() || rj->neg ||
+        const double type = num_or(ej->get("type_id"), 0);
+        if (!sec || (type != 43 && type != 30) || !rj || !rj->is_number() || rj->neg ||
             !rbj || !rbj->is_number() || rbj->neg || !rvj || !rvj->is_number() || rvj->neg) {
-            err = path + ": meta.engram has no section, missing table geometry, or is not F8_E4M3 rows";
+            err = path + ": meta.engram has no section, missing table geometry, or has unsupported row encoding";
             return false;
         }
         e.present = true;
@@ -183,7 +184,8 @@ bool open_pack(const std::string& path, Pack& p, std::string& err) {
         e.primes = unsigneds(ej->get("ple.head_vocab_sizes"));
         e.offsets = unsigneds(ej->get("ple.head_offsets"));
         const size_t ne = e.layers.size();
-        if (e.rows == 0 || rv == 0 || rv > (uint64_t) g.n_embd || rb != rv ||
+        if (e.rows == 0 || rv == 0 || rv > (uint64_t) g.n_embd || rv > 128 || rb != rv * (type == 30 ? 2 : 1) ||
+            sec->bytes % rb != 0 || sec->bytes / rb != e.rows ||
             e.n_gram < 2 || e.n_gram > 3 || e.n_head <= 0 || e.n_head > g.n_embd ||
             (int64_t) e.n_cols() * e.row_values > g.n_embd ||
             e.mult.size() != ne * (size_t) e.n_gram ||

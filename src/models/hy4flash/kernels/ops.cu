@@ -245,21 +245,29 @@ __device__ __forceinline__ float e4m3_code_to_f32(uint8_t b) {
 constexpr int kEngramNormWarps = 4;
 constexpr int kEngramNormMaxW = 128;
 
-// One warp per (token, col) row of W <= 128 F8_E4M3 codes: coalesced byte loads and float stores, exact sequential
+// One warp per (token, col) row of W <= 128 values: coalesced loads and float stores, exact sequential
 // sum-of-squares on lane 0 (bit-for-bit identical to the host loop).
+template <bool BF16>
 __global__ void __launch_bounds__(kEngramNormWarps * 32)
-engram_norm_e4m3_kernel(const uint8_t* __restrict__ raw, const float* __restrict__ norm_w,
+engram_norm_kernel(const uint8_t* __restrict__ raw, const float* __restrict__ norm_w,
                         const float* __restrict__ valid_rows, int n_tok, int n_cols, int W, float* __restrict__ out) {
     __shared__ float lut[256];
     __shared__ float sbuf[kEngramNormWarps][kEngramNormMaxW];
-    for (int i = threadIdx.x; i < 256; i += kEngramNormWarps * 32) lut[i] = e4m3_code_to_f32((uint8_t) i);
-    __syncthreads();
+    if constexpr (!BF16) {
+        for (int i = threadIdx.x; i < 256; i += kEngramNormWarps * 32) lut[i] = e4m3_code_to_f32((uint8_t) i);
+        __syncthreads();
+    }
     const int warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
     const int pair = (int) blockIdx.x * kEngramNormWarps + warp;
     if (pair >= n_tok * n_cols) return;
     const int t = pair / n_cols, c = pair - t * n_cols;
-    const uint8_t* src = raw + (size_t) pair * W;
-    for (int d = lane; d < W; d += 32) sbuf[warp][d] = lut[src[d]];
+    if constexpr (BF16) {
+        const auto* src = reinterpret_cast<const uint16_t*>(raw) + (size_t) pair * W;
+        for (int d = lane; d < W; d += 32) sbuf[warp][d] = __uint_as_float((uint32_t) src[d] << 16);
+    } else {
+        const uint8_t* src = raw + (size_t) pair * W;
+        for (int d = lane; d < W; d += 32) sbuf[warp][d] = lut[src[d]];
+    }
     __syncwarp();
     float r = 0.f;
     if (lane == 0) {
@@ -514,13 +522,15 @@ void fill_streams(const float* e, int n, int n_tok, float* x, void* stream) {
     if (!stream) cudaStreamSynchronize(nullptr);
 }
 
-void engram_norm_e4m3(const uint8_t* raw, const float* norm_w, const float* valid, int n_tok, int n_cols, int W,
+void engram_norm(const uint8_t* raw, bool bf16, const float* norm_w, const float* valid, int n_tok, int n_cols, int W,
                       float* out, void* stream) {
-    if (W < 1 || W > kEngramNormMaxW) throw std::invalid_argument("engram_norm_e4m3: W");
+    if (W < 1 || W > kEngramNormMaxW) throw std::invalid_argument("engram_norm: W");
     const int pairs = n_tok * n_cols;
     if (pairs <= 0) return;
     const int blocks = (pairs + kEngramNormWarps - 1) / kEngramNormWarps;
-    engram_norm_e4m3_kernel<<<blocks, kEngramNormWarps * 32, 0, (cudaStream_t) stream>>>(raw, norm_w, valid, n_tok, n_cols, W, out);
+    const auto st = (cudaStream_t) stream;
+    if (bf16) engram_norm_kernel<true><<<blocks, kEngramNormWarps * 32, 0, st>>>(raw, norm_w, valid, n_tok, n_cols, W, out);
+    else engram_norm_kernel<false><<<blocks, kEngramNormWarps * 32, 0, st>>>(raw, norm_w, valid, n_tok, n_cols, W, out);
     if (!stream) cudaStreamSynchronize(nullptr);
 }
 

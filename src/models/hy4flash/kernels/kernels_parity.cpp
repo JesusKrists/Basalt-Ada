@@ -333,6 +333,53 @@ void test_gemv() {
     }
 }
 
+void test_engram_rows() {
+    constexpr int T = 67, C = 16, W = 96, stride = C * W;
+    std::mt19937 gen(23);
+    std::normal_distribution<float> sample;
+    std::vector<uint16_t> bf(T * stride);
+    std::vector<uint8_t> codes(bf.size());
+    std::vector<float> norm(stride), valid(T, 1.f);
+    valid[17] = 0.f;
+    for (float& x : norm) x = sample(gen);
+    std::vector<double> ref(bf.size());
+    for (int row = 0; row < T * C; ++row) {
+        double ss = 0;
+        for (int d = 0; d < W; ++d) {
+            const int i = row * W + d;
+            // The first token uses values representable in both encodings.
+            codes[i] = (uint8_t) (0x38 + (gen() % 8));
+            const float x = row < C ? 1.f + (codes[i] - 0x38) / 8.f : sample(gen);
+            uint32_t bits;
+            std::memcpy(&bits, &x, 4);
+            bf[i] = (uint16_t) (bits >> 16);
+            bits &= 0xffff0000u;
+            float v;
+            std::memcpy(&v, &bits, 4);
+            ref[i] = v;
+            ss += (double) v * v;
+        }
+        const double inv = 1.0 / std::sqrt(ss / W + 1.1920929e-07);
+        for (int d = 0; d < W; ++d) ref[row * W + d] *= inv * norm[(row % C) * W + d] * valid[row / C];
+    }
+    uint16_t* db = dev(bf);
+    uint8_t* de = dev(codes);
+    float *dn = dev(norm), *dv = dev(valid), *out = devf(bf.size());
+    engram_norm((const uint8_t*) db, true, dn, dv, T, C, W, out, nullptr);
+    const auto got = host(out, bf.size());
+    report("BF16 Engram vs double", got, ref, 1e-6);
+    for (float x : got) if (!std::isfinite(x)) ++failures;
+    engram_norm(de, false, dn, dv, 1, C, W, out, nullptr);
+    const auto same = host(out, stride);
+    if (std::memcmp(same.data(), got.data(), stride * sizeof(float))) ++failures;
+    for (int t : {1, 17, T - 1}) {
+        engram_norm((const uint8_t*) (db + t * stride), true, dn, dv + t, 1, C, W, out, nullptr);
+        const auto one = host(out, stride);
+        if (std::memcmp(one.data(), got.data() + t * stride, stride * sizeof(float))) ++failures;
+    }
+    cudaFree(db); cudaFree(de); cudaFree(dn); cudaFree(dv); cudaFree(out);
+}
+
 void test_engram() {
     const int n = 3072, T = 3;
     EngramArgs a;
@@ -385,7 +432,7 @@ void test_engram() {
         cudaMalloc(&draw, raw.size());
         cudaMemcpy(draw, raw.data(), raw.size(), cudaMemcpyHostToDevice);
         float *dnrm = dev(nrm), *dvld = dev(vld), *dout = devf((size_t) RT * NC * W);
-        engram_norm_e4m3(draw, dnrm, dvld, RT, NC, W, dout, nullptr);
+        engram_norm(draw, false, dnrm, dvld, RT, NC, W, dout, nullptr);
         const std::vector<float> gpu = host(dout, (size_t) RT * NC * W);
         auto e4m3 = [](uint8_t b) -> float {
             const int e = (b >> 3) & 15, m = b & 7;
@@ -551,9 +598,11 @@ int main() {
     int n = 0;
     if (cudaGetDeviceCount(&n) != cudaSuccess || n == 0) return 77;
     cudaDeviceProp prop{};
-    if (cudaGetDeviceProperties(&prop, 0) == cudaSuccess && prop.major < 12) {
+    if (cudaGetDeviceProperties(&prop, 0) != cudaSuccess) return 77;
+    if (prop.major > 8 || (prop.major == 8 && prop.minor >= 9)) test_engram_rows();
+    if (prop.major < 12) {
         // an older peer card (a -DPEER_ADA=ON build) runs only the expert tier: its MMQ products and the prompt chain
-        std::printf("compute capability %d.%d: the expert-tier kernels only\n", prop.major, prop.minor);
+        std::printf("compute capability %d.%d: Engram rows on Ada and the expert-tier kernels\n", prop.major, prop.minor);
         peer_only = true;
         test_mmq_expert(12, "mmq experts Q4_K");
         test_mmq_expert(14, "mmq experts Q6_K");
