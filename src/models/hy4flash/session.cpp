@@ -135,7 +135,7 @@ bool Session::init_card(int card, std::string& err) {
         pick_ = (int32_t*) alloc(4 * 32, ok);
         pick_h_ = (int32_t*) pin(kMaxWindow);
     }
-    stride_ = m_.expert_stride();
+    stage_capacity_ = m_.expert_capacity();
     for (Stage& b : stage_)
         if (cudaEventCreateWithFlags(&b.copied, cudaEventDisableTiming) != cudaSuccess || cudaEventCreateWithFlags(&b.done, cudaEventDisableTiming) != cudaSuccess) ok = false;
     if (cudaStreamCreateWithFlags(&copy_, cudaStreamNonBlocking) != cudaSuccess) ok = false;

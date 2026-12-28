@@ -25,7 +25,6 @@
 #include <chrono>
 #include <cstring>
 #include <iterator>
-#include <numeric>
 #include <string_view>
 
 namespace basalt::models::hy4flash {
@@ -58,17 +57,10 @@ constexpr float kLayerSlotWeights[41] = {1.380f, 1.420f, 1.410f, 1.310f, 1.195f,
 
 Hy4Model::Hy4Model() = default;
 
-size_t Hy4Model::expert_stride() const {
-    size_t blob = 0, unit = 16;
-    for (const ExpertLayer& el : pack_.experts) {
-        blob = std::max<size_t>(blob, el.blob_bytes);
-        if (!el.present) continue;
-        for (int t : {el.gu_type, el.d_type}) {
-            const size_t ts = ggml_type_size((ggml_type) t);
-            if (ts > 0) unit = std::lcm(unit, ts);
-        }
-    }
-    return (blob + unit - 1) / unit * unit;
+size_t Hy4Model::expert_capacity() const {
+    size_t capacity = 0;
+    for (const ExpertLayer& el : pack_.experts) capacity = std::max(capacity, el.stage_stride());
+    return capacity;
 }
 
 Hy4Model::~Hy4Model() {
@@ -192,7 +184,7 @@ core::ExpertTierSpec Hy4Model::tier_spec(int card) const {
     else if (s.n_expert == 512 && g.n_layers - g.n_dense == 41 && n > 0 && n < 41)   // a split card: its slice of the weights
         s.layer_weights.assign(kLayerSlotWeights + (lo - g.n_dense), kLayerSlotWeights + (lo - g.n_dense) + n);
     s.share_max_tokens = kMaxChunk;
-    s.share_stride = expert_stride();
+    s.share_stride = expert_capacity();
     s.lend_segment = kExpertLendSegment;
     s.host.bytes = [this] { return engram_ ? engram_->ram_bytes() : 0; };
     return s;

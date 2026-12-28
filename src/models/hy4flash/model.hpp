@@ -103,9 +103,8 @@ public:
     int tier_lo(int card = 0) const { return tier_lo_[(size_t) card]; }
     /// The MoE layer count of card `card`'s tier (every MoE layer with one card).
     int tier_layers(int card = 0) const { return tier_n_[(size_t) card]; }
-    /// Bytes between two staged experts of the prompt path: the largest blob rounded to every matrix type's block size, as MMQ
-    /// steps from expert to expert in whole blocks (the main card's launches and the second card's share alike).
-    size_t expert_stride() const;
+    /// Capacity per expert in a reusable buffer. Each layer packs its own entries at stage_stride().
+    size_t expert_capacity() const;
     /// The start's reads while it plans (null after): what the first session's tier queues into.
     core::LoadPlan* planning() const { return planning_; }
     /// The expert tier and the pinned rows it shares with a second card: one per model card of a layer split, whatever the sessions.

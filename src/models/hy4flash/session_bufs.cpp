@@ -51,7 +51,7 @@ bool Session::build_scratch(Scratch& sc, std::string& err) {
         }
     }
     // the prompt path's experts: two staged launches (blobs, rows and bounds), the pairs' outputs, and the quantised rows
-    const size_t stride = m_.expert_stride();
+    const size_t stride = m_.expert_capacity();
     for (Scratch::Staged& b : sc.stage) {
         b.blobs = (uint8_t*) alloc(stride * kStageExperts + expert_past(), ok);
         if (ok) cudaMemset(b.blobs + stride * kStageExperts, 0, expert_past());

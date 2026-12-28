@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <map>
+#include <numeric>
 #include <string>
 #include <vector>
 
@@ -60,6 +61,17 @@ struct ExpertLayer {
     bool present = false;
     int gu_type = 0, d_type = 0;
     uint64_t offset = 0, blob_bytes = 0;   ///< offset inside the experts section
+
+    // MMQ steps in whole matrix blocks. Each staged launch holds experts from just this layer.
+    size_t stage_stride() const {
+        if (!present) return 0;
+        size_t unit = 16;
+        for (int type : {gu_type, d_type}) {
+            const size_t bytes = ggml_type_size((ggml_type) type);
+            if (bytes) unit = std::lcm(unit, bytes);
+        }
+        return (blob_bytes + unit - 1) / unit * unit;
+    }
 };
 
 /// The Engram hash constants and table.

@@ -414,6 +414,30 @@ void test_engram_bounds() {
 
 int main() {
     {
+        // One mixed-format layer per launch. Adjacent ring slots can hold different layers.
+        size_t capacity = 0;
+        std::vector<ExpertLayer> layers;
+        for (int gu : {16, 17, 18, 22, 42}) {
+            for (int d : {16, 17, 18, 22, 42}) {
+                const size_t bytes = 2 * ggml_row_size((ggml_type) gu, 1536) * 1536 +
+                                     ggml_row_size((ggml_type) d, 1536) * 1536;
+                const ExpertLayer el{true, gu, d, 0, bytes};
+                layers.push_back(el);
+                const size_t stride = el.stage_stride();
+                CHECK(stride >= bytes && stride < 3 * 1024 * 1024);
+                CHECK(stride % 16 == 0);
+                CHECK(stride % ggml_type_size((ggml_type) gu) == 0);
+                CHECK(stride % ggml_type_size((ggml_type) d) == 0);
+                capacity = std::max(capacity, stride);
+            }
+        }
+        for (const auto& el : layers)
+            CHECK(15 * el.stage_stride() + el.blob_bytes <= 16 * capacity);
+        const ExpertLayer mixed{true, 18, 17, 0, 2488320};
+        CHECK(mixed.stage_stride() == 2494688);
+        CHECK(ExpertLayer{}.stage_stride() == 0);
+    }
+    {
         Geometry g;
         g.n_embd = 3072;
         g.n_vocab = 120832;

@@ -347,7 +347,7 @@ private:
     bool layer_zero_copy(const ExpertLayer& el) const;
     bool all_layers_zero_copy() const;
     size_t expert_past() const;
-    size_t expert_ring_bytes(int cap) const { return 2 * (size_t) cap * stride_ + expert_past(); }
+    size_t expert_ring_bytes(int cap) const { return 2 * (size_t) cap * stage_capacity_ + expert_past(); }
     size_t expert_ring_bytes() const { return expert_ring_bytes(g_.n_expert); }
     int ring_target_cap(int R) const;
     bool ring_open(int want_cap = 0, bool allow_shrink = false);
@@ -562,7 +562,7 @@ private:
     } stage_[2];
     cudaStream_t copy_ = nullptr, ids_st_ = nullptr;
     cudaEvent_t ids_ev_ = nullptr, ids_done_ = nullptr, h_done_[2] = {nullptr, nullptr};
-    size_t stride_ = 0;
+    size_t stage_capacity_ = 0;
     uint64_t launch_ = 0;
     float* pair_rows_ = nullptr;
     int32_t *pair_map_ = nullptr, *pair_ident_ = nullptr;
