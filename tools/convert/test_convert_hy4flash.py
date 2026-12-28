@@ -84,6 +84,7 @@ class Hy4FlashTest(unittest.TestCase):
                     raw(f"blk.{l}.ffn_{role}_exps.weight", [256, 2, N_EXPERT], ty, 512 * N_EXPERT)
                 else:
                     raw(f"blk.{l}.ffn_{role}_exps.weight", [256, 2, N_EXPERT], ty, 2 * N_EXPERT)
+        self.source = g
         self.gguf = g.write(self.t / "hy-00001-of-00001.gguf")
         self.hf = self.t / "hf"
         self.hf.mkdir()
@@ -128,6 +129,36 @@ class Hy4FlashTest(unittest.TestCase):
         t, = f.tensors
         self.assertEqual((t.type_id, t.type_name), (41, "Q1_0"))
         self.assertEqual(t.expected_bytes(), len(payload))
+
+    def test_separate_bf16_engram_without_nextn(self):
+        g = self.source
+        table = "per_layer_token_embd.weight"
+        g.tensors = [t for t in g.tensors if t.name != table and not t.name.startswith("blk.3.")]
+        del g.metadata[P + "nextn_predict_layers"]
+        g.add(P + "block_count", 3, "u32")
+        g.add(P + "leading_dense_block_count", 1, "u32")
+        g.add(P + "ple.file", "lookup.gguf")
+        main = g.write(self.t / "main.gguf")
+        side = GGUFWriter()
+        side.add("general.architecture", "hy_v4_flash")
+        data = bytes(range(192)) * ROWS
+        side.add_raw(table, [WIDTH, ROWS], "BF16", data)
+        lookup = side.write(self.t / "lookup.gguf")
+        pair = [str(main), str(lookup)]
+        convert.convert(self.args(gguf=pair))
+        pack = self.t / "out.basalt"
+        m = ModelFile(str(pack))
+        self.assertEqual(m.read("engram"), data)
+        meta = json.loads(m.read("meta"))["engram"]
+        self.assertEqual((meta["type_id"], meta["row_bytes"], meta["bytes"]), (30, 2 * WIDTH, len(data)))
+        self.assertNotIn("mtp/dense", m.names())
+        self.assertTrue(verify_pack.verify(str(pack), pair))
+        with self.assertRaises(convert.S.ConvertError):
+            convert.S.SourceModel([main, self.gguf])
+        side.add_f32("extra", np.ones(4, dtype=np.float32))
+        side.write(lookup)
+        with self.assertRaises(convert.S.ConvertError):
+            convert.S.SourceModel(pair)
 
     def test_sections_and_meta(self):
         m = self.build()

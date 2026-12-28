@@ -350,7 +350,7 @@ def convert(a) -> None:
         else:
             dense = S.Dense(model, a.compat_bf16, arch)
             # a dense model (no routed experts, qwen4exp's n_expert 0) has no experts section
-            experts = S.Experts(model) if any(n.endswith("_exps.weight") for n in model.where) else None
+            experts = S.Experts(model, arch.expert_layers(kv)) if any(n.endswith("_exps.weight") for n in model.where) else None
         if a.mtp_source:
             n_embd = int(kv.get(f"{arch.name}.embedding_length") or 0)
             if n_embd and n_embd != S.MTP_H:

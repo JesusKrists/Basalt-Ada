@@ -44,6 +44,23 @@ class Hy4Flash(Arch):
     engram_type = F8_E4M3_RAW     # the source table's type; the BF16 GGUF's is BF16 (hy4flash_bf16.py rounds it)
     needs_nextn = True            # the Q4_K_M GGUF keeps llama.cpp's next-n block (the BF16 GGUF has none)
 
+    def companion_files(self, files) -> bool:
+        from model_sections import ConvertError
+        kv = files[0].metadata
+        if P + "ple.file" not in kv:
+            return False
+        if (len(files) != 2 or files[1].path.name != kv[P + "ple.file"] or
+                any(k.startswith("split.") for f in files for k in f.metadata) or
+                files[1].metadata.get("general.architecture") != self.gguf_architecture or
+                any(not k.startswith("general.") for k in files[1].metadata) or
+                [t.name for t in files[1].tensors] != [ENGRAM_TENSOR] or
+                files[1].tensors[0].type_name != "BF16" or self.mtp_layers(kv)):
+            raise ConvertError("supply the declared Hy4.1 BF16 Engram GGUF after the main GGUF")
+        return True
+
+    def expert_layers(self, kv):
+        return range(int(kv[P + "leading_dense_block_count"]), int(kv[P + "block_count"]))
+
     def mtp_layers(self, kv):
         n = int(kv[P + "block_count"])
         k = int(kv.get(P + "nextn_predict_layers", 0))
@@ -85,8 +102,9 @@ class Hy4Flash(Arch):
         if t is None:
             raise ConvertError(f"the model has no {ENGRAM_TENSOR} (the Engram table)")
         width = int(kv.get(P + "embedding_length_per_layer_input", 0))
-        if t.type_id != self.engram_type or len(t.shape) != 2 or int(t.shape[0]) != width:
-            raise ConvertError(f"{ENGRAM_TENSOR} is {t.type_name} {list(t.shape)}; expected rows of {width} values of type {self.engram_type}")
+        expected = 30 if P + "ple.file" in kv else self.engram_type
+        if t.type_id != expected or len(t.shape) != 2 or int(t.shape[0]) != width:
+            raise ConvertError(f"{ENGRAM_TENSOR} is {t.type_name} {list(t.shape)}; expected rows of {width} values of type {expected}")
         sizes = kv.get(P + "ple.head_vocab_sizes")
         offs = kv.get(P + "ple.head_offsets")
         if not sizes or not offs or len(sizes) != len(offs):
@@ -98,17 +116,20 @@ class Hy4Flash(Arch):
             raise ConvertError(f"{len(sizes)} Engram heads for {len(kv[P + 'ple.layers'])} layers of {n_head}")
         if [int(x) for x in kv[P + "ple.layers"]] != ENGRAM_LAYERS:
             raise ConvertError(f"the Engram layers are {kv[P + 'ple.layers']}, expected {ENGRAM_LAYERS}")
-        if self.needs_nextn and not self.mtp_layers(kv):
+        if self.needs_nextn and P + "ple.file" not in kv and not self.mtp_layers(kv):
             raise ConvertError("the GGUF has no next-n block")
 
     def meta_extra(self, kv, tensors, own):
         t = own[ENGRAM_TENSOR]
         width = int(t.shape[0])
+        separate = P + "ple.file" in kv
+        row_bytes = width * (2 if separate else 1)
         return {
             "arch": self.name,
             "geometry": {k[len(P):]: v for k, v in kv.items() if k.startswith(P) and k[len(P):] not in NOT_GEOMETRY},
-            "engram": {"section": ENGRAM_SECTION, "tensor": ENGRAM_TENSOR, "type": "F8_E4M3_RAW", "type_id": F8_E4M3_RAW,
-                       "rows": int(t.shape[1]), "row_values": width, "row_bytes": width, "bytes": int(t.shape[1]) * width,
+            "engram": {"section": ENGRAM_SECTION, "tensor": ENGRAM_TENSOR,
+                       "type": "BF16" if separate else "F8_E4M3_RAW", "type_id": 30 if separate else F8_E4M3_RAW,
+                       "rows": int(t.shape[1]), "row_values": width, "row_bytes": row_bytes, "bytes": int(t.shape[1]) * row_bytes,
                        **{k: kv[P + k] for k in ENGRAM_KEYS if P + k in kv},
                        "token_map": "gguf_kv:" + P + "engram.token_map"},
             "vision": None,

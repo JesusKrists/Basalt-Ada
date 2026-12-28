@@ -138,7 +138,6 @@ class SourceModel:
         self.paths = [pathlib.Path(p) for p in paths]
         self.files = [GGUFFile(p) for p in self.paths]
         self.sizes = [p.stat().st_size for p in self.paths]
-        check_split(self.files)
         arch_name = self.files[0].metadata.get("general.architecture")
         ignored_prefixes = {
             part.strip().rstrip(".")
@@ -147,6 +146,8 @@ class SourceModel:
             if part.strip().rstrip(".")
         }
         arch = for_architecture(arch_name)
+        if not arch.companion_files(self.files):
+            check_split(self.files)
         allowed_prefixes = STANDARD_META_PREFIXES | {arch.name} | \
             ({name for name, registered in REGISTRY.items() if registered is arch}) | \
             ({arch_name} if isinstance(arch_name, str) and arch_name else set())

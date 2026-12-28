@@ -52,6 +52,14 @@ class Arch:
         """A float dense projection the engine only reads in quantized form (rounded to Q8_0 under --compat-bf16)."""
         return False
 
+    def companion_files(self, files) -> bool:
+        """Validate explicitly supplied side files that are not numbered GGUF shards."""
+        return False
+
+    def expert_layers(self, kv: dict):
+        """Routed layers of a model without embedded draft layers. None starts at layer zero."""
+        return None
+
     def split_source(self, model, kv: dict) -> None:
         """Rewrites the source model's tensor table before anything reads it (a weight a converter stored merged is two tensors
         of the pack)."""
