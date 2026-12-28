@@ -533,6 +533,9 @@ def convert(a) -> None:
                 draft_sources.append(source_record(dspark))
 
             sources = [source_record(p) for p in model.paths + ([mmproj] if vision and base is None else [])] + draft_sources
+            expert_records = [{"name": n, "src_type": "Q1_0", "dst_type": "Q2_0"}
+                              for group in (experts, mtp_gguf and mtp_gguf[1]) if group
+                              for n in sorted(group.q1)]
             meta = {
                 "format": "basalt", "version": 2, "name": a.name,
                 "converter": {"tool": "tools/convert/convert.py"},
@@ -541,7 +544,7 @@ def convert(a) -> None:
                 "tensors": {**{n: {"type": tensor_meta[n][0], "type_id": tensor_meta[n][1], "shape": [int(d) for d in t.shape],
                                    "bytes": tensor_meta[n][2], "offset": tensor_offsets[n]}
                                for n, _, _, _, t in tensors}, **own_entries},
-                "conversions": {"compat_bf16": a.compat_bf16, "tensors": dense.records + q8_records},
+                "conversions": {"compat_bf16": a.compat_bf16, "tensors": dense.records + q8_records + expert_records},
                 "license": arch.license(kv),
                 **arch.meta_extra(kv, {n: t for n, _, _, _, t in tensors}, own),
                 "mtp": base_meta.get("mtp") if base is not None else None if mtp is None else {"source_sha256": mtp.source_sha256(),

@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import convert  # noqa: E402
 import verify_pack  # noqa: E402
 from gguf_reader import GGUFFile  # noqa: E402
-from gguf_writer import GGUFWriter  # noqa: E402
+from gguf_writer import GGUFWriter, dequantize_q2_0  # noqa: E402
 from model_file import SECTION_ALIGN, ModelFile  # noqa: E402
 
 N_EXPERT, N_BLOCKS, ROWS, WIDTH = 4, 4, 8, 96     # blocks 0 (dense), 1, 2 (MoE), 3 (next-n)
@@ -129,6 +129,39 @@ class Hy4FlashTest(unittest.TestCase):
         t, = f.tensors
         self.assertEqual((t.type_id, t.type_name), (41, "Q1_0"))
         self.assertEqual(t.expected_bytes(), len(payload))
+
+    def test_lossless_q1_experts(self):
+        blocks = np.empty((256, 18), dtype=np.uint8)
+        scales = np.linspace(-2, 2, 256, dtype="<f2")
+        blocks[:, :2] = scales.view(np.uint8).reshape(-1, 2)
+        blocks[:, 2:] = np.arange(256, dtype=np.uint8)[:, None] + np.arange(16, dtype=np.uint8)
+        signs = np.unpackbits(blocks[:, 2:], axis=1, bitorder="little").astype(np.float32)
+        expected = (2 * signs - 1) * scales[:, None]
+        packed = convert.S.q1_to_q2(blocks.reshape(4, -1))
+        self.assertEqual(packed.shape, (4, 64 * 36))
+        np.testing.assert_array_equal(dequantize_q2_0(packed.tobytes()), expected.ravel())
+
+        self.assertTrue(verify_pack._q1_matches_q2(blocks, packed))
+        for byte, bit in ((0, 1), (18, 1), (2, 1), (35, 128)):
+            damaged = packed.copy()
+            damaged[-1, byte] ^= bit
+            self.assertFalse(verify_pack._q1_matches_q2(blocks, damaged))
+
+        g = self.source
+        names = {f"blk.1.ffn_{role}_exps.weight" for role in ("gate", "up")}
+        g.tensors = [t for t in g.tensors if t.name not in names]
+        for name in sorted(names):
+            g.add_raw(name, [256, 32, N_EXPERT], "Q1_0", blocks.tobytes())
+        g.write(self.gguf)
+        m = self.build()
+        layer = verify_pack.parse_layout(m.read("experts.layout"))[0][1]
+        self.assertEqual(layer, (42, 42, 14, 0, 2 * 64 * 36 + 2 * 210))
+        path = str(self.t / "out.basalt")
+        self.assertTrue(verify_pack.verify(path, str(self.gguf)))
+        with open(path, "r+b") as f:
+            f.seek(m.section("experts")[0] + 20)
+            f.write(bytes([packed[0, 20] ^ 1]))
+        self.assertFalse(verify_pack.verify(path, str(self.gguf)))
 
     def test_separate_bf16_engram_without_nextn(self):
         g = self.source

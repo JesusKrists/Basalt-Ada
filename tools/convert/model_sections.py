@@ -409,6 +409,20 @@ class Dense:
 
 
 # ------------------------------------------------------------------ experts
+# Q1_0 stores 128 little-endian signs. Q2_0 code 0 is -d and code 2 is +d.
+_Q1_CODES = np.array([sum(((x >> i) & 1) << (2 * i + 1) for i in range(8))
+                      for x in range(256)], dtype="<u2")
+
+
+def q1_to_q2(rows: np.ndarray) -> np.ndarray:
+    """Split each Q1_0 block into two native Q2_0 blocks with the original scale bits."""
+    src = rows.reshape(-1, 18)
+    dst = np.empty((len(src), 2, 18), dtype=np.uint8)
+    dst[:, :, :2] = src[:, None, :2]
+    dst[:, :, 2:] = _Q1_CODES[src[:, 2:]].view(np.uint8).reshape(-1, 2, 16)
+    return dst.reshape(len(rows), -1)
+
+
 class Experts:
     """The `experts` section and its `experts.layout`; each role is resolved by name in the shard that holds it."""
 
@@ -429,6 +443,7 @@ class Experts:
         if any(int(T["blk.%d.ffn_gate_inp.weight" % l].shape[1]) != self.n_expert for l in self.layers):
             raise ConvertError("the routers disagree on the expert count; a per-layer pruned model cannot be converted")
         self.layout = []
+        self.q1 = set()
         offset = 0
         for l in self.layers:
             names = ["blk.%d.ffn_%s_exps.weight" % (l, r) for r in ROLES]
@@ -437,9 +452,14 @@ class Experts:
             ts = [T[n] for n in names]
             if any(t.expected_bytes() is None or len(t.shape) != 3 or int(t.shape[2]) != self.n_expert for t in ts):
                 raise ConvertError("layer %d: an expert tensor is not [*, *, %d] of whole blocks" % (l, self.n_expert))
-            per = [t.expected_bytes() // self.n_expert for t in ts]
-            blob = sum(per)
-            self.layout.append((l, ts[0].type_id, ts[2].type_id, offset, blob, names, ts[1].type_id))
+            for name, t in zip(names, ts):
+                if t.type_id == 41:
+                    if t.shape[0] % 128:
+                        raise ConvertError(f"{name}: Q1_0 rows must contain whole blocks")
+                    self.q1.add(name)
+            gt, ut, dt = (42 if t.type_id == 41 else t.type_id for t in ts)
+            blob = sum(t.expected_bytes() // self.n_expert * (2 if t.type_id == 41 else 1) for t in ts)
+            self.layout.append((l, gt, dt, offset, blob, names, ut))
             offset += blob * self.n_expert
         self.total = offset
 
@@ -462,7 +482,10 @@ class Experts:
         for l, gt, dt, off, blob, names, _ in self.layout:
             arrays = [self.model.bytes(n).reshape(self.n_expert, -1) for n in names]
             for s in range(0, self.n_expert, group):
-                yield np.concatenate([a[s:s + group] for a in arrays], axis=1).tobytes()
+                parts = [a[s:s + group] for a in arrays]
+                if self.q1:
+                    parts = [q1_to_q2(a) if n in self.q1 else a for n, a in zip(names, parts)]
+                yield np.concatenate(parts, axis=1).tobytes()
 
 
 NVFP4 = 40

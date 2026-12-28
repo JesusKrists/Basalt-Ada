@@ -1,6 +1,6 @@
 """Hy4-flash (architecture `hy4flash`; GGUF architecture `hy_v4_flash`), the test pack from AngelSlim's Q4_K_M GGUF.
 
-Every tensor keeps the GGUF's type: the float tensors in `dense`, the Q8_0 projections in `gguf`, the routed experts (Q4_K
+In the AngelSlim pack every tensor keeps the GGUF's type: the float tensors in `dense`, the Q8_0 projections in `gguf`, the routed experts (Q4_K
 gate and up, Q6_K or Q4_K down) in `experts` for the layers that have them (layer 0 is dense, so the layout lists layers
 1 .. N-1 by layer id), and the Engram table (`per_layer_token_embd.weight`, rows of 96 F8_E4M3 values, llama.cpp's type 43)
 in a section of its own so it can be read by row with O_DIRECT. The GGUF's next-n block (the last layer, BF16) is the
@@ -8,6 +8,9 @@ drafter: `mtp/dense` and `mtp/experts`, laid out like the main sections. The vis
 the DFly2 drafter comes from the Hugging Face checkpoint later; meta.dfly2 is null until then. The Hugging Face directory
 (`--hf-dir`) supplies the LICENSE text and config.json (meta.hf_config), which carries what the GGUF omits (the MRoPE
 sections, the vision tower's geometry, the DFly2 settings).
+
+Split Hy4.1 packs keep their companion BF16 Engram rows. Q1_0 expert blocks expand losslessly to pairs of Q2_0
+blocks for the native CPU and GPU products. The layout lists the stored types and meta.conversions the source types.
 """
 from __future__ import annotations
 

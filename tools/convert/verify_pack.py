@@ -64,6 +64,21 @@ def _bytes_equal(a: np.ndarray, b: np.ndarray) -> bool:
     return True
 
 
+def _q1_matches_q2(raw, packed):
+    """Check both copies of each scale and recover each source sign from the high bit of a code."""
+    if raw.size % 18 or packed.size != 2 * raw.size:
+        return False
+    src = raw.reshape(-1, 18)
+    dst = packed.reshape(-1, 2, 18)
+    if np.any(dst[:, :, :2] != src[:, None, :2]):
+        return False
+    codes = dst[:, :, 2:].reshape(-1, 16, 2)
+    if np.any(codes & 0x55):
+        return False
+    nibble = ((codes >> 1) & 1) | ((codes >> 2) & 2) | ((codes >> 3) & 4) | ((codes >> 4) & 8)
+    return np.array_equal(src[:, 2:], nibble[:, :, 0] | (nibble[:, :, 1] << 4))
+
+
 def _bytes_equal_2d(a: np.ndarray, b: np.ndarray) -> bool:
     """Compare two 2D uint8 views row-wise in CMP_CHUNK-sized batches, short-circuiting on mismatch."""
     n_rows, cols = a.shape
@@ -292,13 +307,17 @@ def _verify(pack: str, first_gguf, workers: int, max_ram: int | None, m, meta) -
                     bad(f"{pre}experts layer {l}: the source lacks {names}")
                     continue
                 ts = [src.where[n][1] for n in names]
-                per = [t.expected_bytes() // n_exp for t in ts]
-                if sum(per) != blob or (ts[0].type_id, ts[1].type_id, ts[2].type_id) != (gt, ut, dt) \
+                types = tuple(42 if t.type_id == 41 else t.type_id for t in ts)
+                per = [t.expected_bytes() // n_exp * (2 if t.type_id == 41 else 1) for t in ts]
+                if sum(per) != blob or types != (gt, ut, dt) \
                         or off < 0 or off + blob * n_exp > total:
                     bad(f"{pre}experts layer {l}: layout {gt}/{ut}/{dt}/{blob} does not match the source tensors")
                 role_off = [0, per[0], per[0] + per[1]]
-                for n, ro, p in zip(names, role_off, per):
-                    place(n, (pre + "experts", off, blob, n_exp, ro, p))
+                for n, ro, p, t in zip(names, role_off, per, ts):
+                    q1 = t.type_id == 41
+                    if q1 and converted.get(n) != {"name": n, "src_type": "Q1_0", "dst_type": "Q2_0"}:
+                        bad(f"{n}: missing Q1_0 to Q2_0 conversion record")
+                    place(n, (pre + "experts", off, blob, n_exp, ro, p, q1))
             n_in = sum(1 for n in src.where if EXPERT.match(n) and int(EXPERT.match(n).group(1)) in
                        {l for l in layers})
             if n_in != 3 * len(layers):
@@ -377,7 +396,19 @@ def _verify(pack: str, first_gguf, workers: int, max_ram: int | None, m, meta) -
         q, sec_off, sec_size = m.at(loc[0])
         raw_size = raw[2]
         if loc[0] in ("experts", "mtp/experts"):
-            _, off, blob, n_exp, ro, per = loc
+            _, off, blob, n_exp, ro, per, q1 = loc
+            if q1:
+                if per % 36 or raw_size * 2 != n_exp * per or ro + per > blob or off + n_exp * blob > sec_size:
+                    return False
+                step = CMP_CHUNK // 36 * 18
+                for e in range(n_exp):
+                    for i in range(0, per // 2, step):
+                        count = min(step, per // 2 - i)
+                        sk = reader.read(raw[0], raw[1] + e * (per // 2) + i, count)
+                        pk = reader.read(q, sec_off + off + e * blob + ro + 2 * i, 2 * count)
+                        if sk.size != count or not _q1_matches_q2(sk, pk):
+                            return False
+                return True
             if off < 0 or blob < 0 or n_exp < 0 or ro < 0 or per < 0 or raw_size != n_exp * per:
                 return False
             if n_exp == 0 or per == 0:
