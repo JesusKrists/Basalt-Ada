@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import convert  # noqa: E402
 import verify_pack  # noqa: E402
+from gguf_reader import GGUFFile  # noqa: E402
 from gguf_writer import GGUFWriter  # noqa: E402
 from model_file import SECTION_ALIGN, ModelFile  # noqa: E402
 
@@ -117,6 +118,16 @@ class Hy4FlashTest(unittest.TestCase):
     def build(self):
         convert.convert(self.args())
         return ModelFile(str(self.t / "out.basalt"))
+
+    def test_q1_expert_blocks(self):
+        g = GGUFWriter()
+        shape = [1536, 2, 4]
+        payload = bytes(12 * 2 * 4 * 18)
+        g.add_raw("blk.1.ffn_down_exps.weight", shape, "Q1_0", payload)
+        f = GGUFFile(g.write(self.t / "q1.gguf"))
+        t, = f.tensors
+        self.assertEqual((t.type_id, t.type_name), (41, "Q1_0"))
+        self.assertEqual(t.expected_bytes(), len(payload))
 
     def test_sections_and_meta(self):
         m = self.build()

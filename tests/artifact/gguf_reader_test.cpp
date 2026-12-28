@@ -92,6 +92,8 @@ int main() {
         int be = 0, bb = 0;
         check(std::strcmp(basalt::ggml_type_name(29), "IQ1_M") == 0, "ggml_type_name(29) is IQ1_M");
         check(std::strcmp(basalt::ggml_type_name(39), "MXFP4") == 0, "ggml_type_name(39) is MXFP4");
+        check(std::strcmp(basalt::ggml_type_name(41), "Q1_0") == 0, "ggml_type_name(41) is Q1_0");
+        check(basalt::block_geometry(41, be, bb) && be == 128 && bb == 18, "block_geometry(Q1_0) is 128 elems / 18 bytes");
         check(basalt::block_geometry(39, be, bb) && be == 32 && bb == 17, "block_geometry(MXFP4) is 32 elems / 17 bytes");
         check(basalt::block_geometry(19, be, bb) && be == 256 && bb == 50, "block_geometry(IQ1_S) is 256 elems / 50 bytes");
         check(basalt::block_geometry(15, be, bb) && be == 256 && bb == 292, "block_geometry(Q8_K) is 256 elems / 292 bytes");
